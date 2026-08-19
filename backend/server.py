@@ -1,0 +1,176 @@
+from fastapi import FastAPI, APIRouter, HTTPException
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+import base64
+import uuid
+from pathlib import Path
+from pydantic import BaseModel, Field, ConfigDict
+from typing import List, Optional
+from datetime import datetime, timezone
+
+from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ['DB_NAME']]
+
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+
+app = FastAPI()
+api_router = APIRouter(prefix="/api")
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+
+# ---------------- Recommendation catalog (mock) ----------------
+CATALOG = {
+    "makeup": [
+        {"title": "Matte Velvet Lipstick — Rouge", "image": "https://images.unsplash.com/photo-1542452255191-c85a98f2c5d1?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Nykaa", "price": 799, "mrp": 1200, "url": "https://www.nykaa.com/search/result/?q=matte+velvet+lipstick"}, {"retailer": "Amazon", "price": 849, "mrp": 1200, "url": "https://www.amazon.in/s?k=matte+velvet+lipstick"}, {"retailer": "Meesho", "price": 649, "mrp": 999, "url": "https://www.meesho.com/search?q=matte%20lipstick"}], "rating": 4.5},
+        {"title": "Liquid Lip Stain — Cherry", "image": "https://images.unsplash.com/photo-1626895872564-b691b6877b83?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Nykaa", "price": 599, "mrp": 899, "url": "https://www.nykaa.com/search/result/?q=liquid+lip+stain"}, {"retailer": "Amazon", "price": 629, "mrp": 899, "url": "https://www.amazon.in/s?k=liquid+lip+stain"}, {"retailer": "Meesho", "price": 449, "mrp": 799, "url": "https://www.meesho.com/search?q=lip%20stain"}], "rating": 4.3},
+        {"title": "Creamy Bullet Lipstick — Coral", "image": "https://images.unsplash.com/photo-1586495777744-4413f21062fa?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Nykaa", "price": 950, "mrp": 1400, "url": "https://www.nykaa.com/search/result/?q=creamy+lipstick"}, {"retailer": "Amazon", "price": 899, "mrp": 1400, "url": "https://www.amazon.in/s?k=creamy+lipstick"}, {"retailer": "Meesho", "price": 720, "mrp": 1100, "url": "https://www.meesho.com/search?q=lipstick"}], "rating": 4.6},
+        {"title": "Long-Wear Lip Color — Berry", "image": "https://images.unsplash.com/photo-1625093742435-6fa192b6fb10?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Nykaa", "price": 699, "mrp": 999, "url": "https://www.nykaa.com/search/result/?q=long+wear+lipstick"}, {"retailer": "Amazon", "price": 749, "mrp": 999, "url": "https://www.amazon.in/s?k=long+wear+lipstick"}, {"retailer": "Meesho", "price": 549, "mrp": 899, "url": "https://www.meesho.com/search?q=long%20wear%20lipstick"}], "rating": 4.2},
+    ],
+    "jewellery": [
+        {"title": "Antique Gold Temple Necklace", "image": "https://images.unsplash.com/photo-1601121141418-c1caa10a2a0b?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Meesho", "price": 1299, "mrp": 2499, "url": "https://www.meesho.com/search?q=gold%20temple%20necklace"}, {"retailer": "Amazon", "price": 1699, "mrp": 2999, "url": "https://www.amazon.in/s?k=gold+temple+necklace"}, {"retailer": "Nykaa", "price": 1899, "mrp": 2999, "url": "https://www.nykaa.com/search/result/?q=gold+necklace"}], "rating": 4.4},
+        {"title": "Kundan Choker Set", "image": "https://images.unsplash.com/photo-1601121141461-9d6647bca1ed?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Meesho", "price": 899, "mrp": 1999, "url": "https://www.meesho.com/search?q=kundan%20choker"}, {"retailer": "Amazon", "price": 1249, "mrp": 2199, "url": "https://www.amazon.in/s?k=kundan+choker+set"}, {"retailer": "Nykaa", "price": 1399, "mrp": 2199, "url": "https://www.nykaa.com/search/result/?q=kundan+choker"}], "rating": 4.5},
+        {"title": "Gold Layered Chain", "image": "https://images.unsplash.com/photo-1651160670627-2896ddf7822f?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Meesho", "price": 649, "mrp": 1299, "url": "https://www.meesho.com/search?q=layered%20gold%20chain"}, {"retailer": "Amazon", "price": 799, "mrp": 1499, "url": "https://www.amazon.in/s?k=layered+gold+chain"}, {"retailer": "Nykaa", "price": 899, "mrp": 1499, "url": "https://www.nykaa.com/search/result/?q=gold+chain"}], "rating": 4.1},
+        {"title": "Beaded Statement Necklace", "image": "https://images.pexels.com/photos/37485313/pexels-photo-37485313.jpeg?auto=compress&cs=tinysrgb&w=600", "prices": [{"retailer": "Meesho", "price": 499, "mrp": 999, "url": "https://www.meesho.com/search?q=beaded%20necklace"}, {"retailer": "Amazon", "price": 649, "mrp": 1199, "url": "https://www.amazon.in/s?k=beaded+statement+necklace"}, {"retailer": "Nykaa", "price": 749, "mrp": 1199, "url": "https://www.nykaa.com/search/result/?q=statement+necklace"}], "rating": 4.3},
+    ],
+    "clothing": [
+        {"title": "Casual Layered Outfit Set", "image": "https://images.pexels.com/photos/8408556/pexels-photo-8408556.jpeg?auto=compress&cs=tinysrgb&w=600", "prices": [{"retailer": "Meesho", "price": 899, "mrp": 1999, "url": "https://www.meesho.com/search?q=casual%20outfit%20set"}, {"retailer": "Amazon", "price": 1199, "mrp": 2299, "url": "https://www.amazon.in/s?k=casual+outfit+set"}, {"retailer": "Nykaa", "price": 1399, "mrp": 2299, "url": "https://www.nykaafashion.com/search?q=outfit+set"}], "rating": 4.2},
+        {"title": "Light Blue Striped Dress", "image": "https://images.pexels.com/photos/4428388/pexels-photo-4428388.jpeg?auto=compress&cs=tinysrgb&w=600", "prices": [{"retailer": "Meesho", "price": 749, "mrp": 1599, "url": "https://www.meesho.com/search?q=striped%20dress"}, {"retailer": "Amazon", "price": 999, "mrp": 1899, "url": "https://www.amazon.in/s?k=striped+dress"}, {"retailer": "Nykaa", "price": 1149, "mrp": 1899, "url": "https://www.nykaafashion.com/search?q=striped+dress"}], "rating": 4.4},
+        {"title": "Knit Sweater & Trouser Combo", "image": "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Meesho", "price": 1099, "mrp": 2299, "url": "https://www.meesho.com/search?q=knit%20sweater%20combo"}, {"retailer": "Amazon", "price": 1499, "mrp": 2699, "url": "https://www.amazon.in/s?k=knit+sweater+combo"}, {"retailer": "Nykaa", "price": 1699, "mrp": 2699, "url": "https://www.nykaafashion.com/search?q=sweater"}], "rating": 4.5},
+        {"title": "White Tee & Boots Look", "image": "https://images.unsplash.com/photo-1467043237213-65f2da53396f?crop=entropy&cs=srgb&fm=jpg&q=85&w=600", "prices": [{"retailer": "Meesho", "price": 599, "mrp": 1299, "url": "https://www.meesho.com/search?q=white%20tee%20outfit"}, {"retailer": "Amazon", "price": 849, "mrp": 1599, "url": "https://www.amazon.in/s?k=white+tee+outfit"}, {"retailer": "Nykaa", "price": 949, "mrp": 1599, "url": "https://www.nykaafashion.com/search?q=t-shirt"}], "rating": 4.0},
+    ],
+}
+
+CATEGORY_PROMPTS = {
+    "makeup": "You are a professional beauty retoucher. The FIRST image is a real photo of a person. The following image(s) are makeup products (lipstick, eyeshadow, etc.). Create a photorealistic result where the makeup shades from the product images are naturally applied to the person's face — keep their identity, facial features, skin texture, lighting and pose EXACTLY the same. Only change the makeup. Output a single high-resolution realistic image.",
+    "jewellery": "You are a professional fashion retoucher. The FIRST image is a real photo of a person. The following image(s) are jewellery pieces (necklace, earrings, etc.). Create a photorealistic result where the jewellery is naturally worn by the person, matching their pose, neckline and lighting. Keep the person's identity, face and background EXACTLY the same. Output a single high-resolution realistic image.",
+    "clothing": "You are a professional virtual fashion stylist. The FIRST image is a real photo of a person. The following image(s) are clothing items. Create a photorealistic result where the person is wearing the clothing from the product images, matching their body, pose and the scene's lighting. Keep the person's identity, face and background EXACTLY the same. Output a single high-resolution realistic image.",
+}
+
+
+# ---------------- Models ----------------
+class TryOnRequest(BaseModel):
+    category: str
+    user_image: str  # base64 (may include data URL prefix)
+    product_images: List[str] = Field(default_factory=list)
+
+
+class TryOnResponse(BaseModel):
+    id: str
+    result_image: str
+    recommendations: list
+
+
+class StatusCheck(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    client_name: str
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class StatusCheckCreate(BaseModel):
+    client_name: str
+
+
+def _strip_data_url(b64: str) -> str:
+    if "," in b64 and b64.strip().startswith("data:"):
+        return b64.split(",", 1)[1]
+    return b64
+
+
+@api_router.get("/")
+async def root():
+    return {"message": "Glam AI API is live"}
+
+
+@api_router.get("/recommendations/{category}")
+async def get_recommendations(category: str):
+    cat = category.lower()
+    if cat not in CATALOG:
+        raise HTTPException(status_code=404, detail="Unknown category")
+    return {"category": cat, "products": CATALOG[cat]}
+
+
+@api_router.post("/tryon", response_model=TryOnResponse)
+async def try_on(req: TryOnRequest):
+    cat = req.category.lower()
+    if cat not in CATEGORY_PROMPTS:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    if not req.product_images or len(req.product_images) < 1:
+        raise HTTPException(status_code=400, detail="At least 1 product photo is required")
+    if len(req.product_images) > 5:
+        raise HTTPException(status_code=400, detail="Maximum 5 product photos allowed")
+
+    try:
+        user_b64 = _strip_data_url(req.user_image)
+        product_b64 = [_strip_data_url(p) for p in req.product_images]
+
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"tryon-{uuid.uuid4()}",
+            system_message="You are an expert virtual try-on image generator.",
+        )
+        chat.with_model("gemini", "gemini-3.1-flash-image-preview").with_params(modalities=["image", "text"])
+
+        file_contents = [ImageContent(user_b64)] + [ImageContent(p) for p in product_b64]
+        msg = UserMessage(text=CATEGORY_PROMPTS[cat], file_contents=file_contents)
+
+        text, images = await chat.send_message_multimodal_response(msg)
+
+        if not images:
+            logger.error("No image returned from model. Text: %s", (text or "")[:200])
+            raise HTTPException(status_code=502, detail="AI could not generate a try-on image. Please try clearer photos.")
+
+        img = images[0]
+        result_data_url = f"data:{img['mime_type']};base64,{img['data']}"
+        rec = CATALOG[cat]
+
+        result_id = str(uuid.uuid4())
+        await db.tryon_sessions.insert_one({
+            "id": result_id,
+            "category": cat,
+            "num_products": len(product_b64),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        return TryOnResponse(id=result_id, result_image=result_data_url, recommendations=rec)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Try-on failed")
+        raise HTTPException(status_code=500, detail=f"Try-on failed: {str(e)}")
+
+
+@api_router.post("/status", response_model=StatusCheck)
+async def create_status_check(input: StatusCheckCreate):
+    status_obj = StatusCheck(**input.model_dump())
+    doc = status_obj.model_dump()
+    doc['timestamp'] = doc['timestamp'].isoformat()
+    await db.status_checks.insert_one(doc)
+    return status_obj
+
+
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()

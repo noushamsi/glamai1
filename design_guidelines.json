@@ -1,0 +1,102 @@
+{
+  "theme": "light",
+  "design_vibe": "Bright & playful, Awwwards Site-of-the-Day level, challenger maximalism",
+  "typography": {
+    "headings": "Cabinet Grotesk, Clash Display, or Space Grotesk (Loud, expressive)",
+    "body": "Satoshi or Inter (Clean, legible)",
+    "rules": "H1 up to text-6xl with tracking-tighter. Use font-black for hero. No generic sans for headings. Create high contrast between heading and body weights."
+  },
+  "colors": {
+    "background": "#FDF8F5",
+    "text": "#0A0A0A",
+    "primary": "#FF2E63",
+    "secondary": "#6366F1",
+    "accent": "#FDE047",
+    "surface": "#FFFFFF",
+    "border": "#E5E7EB",
+    "rules": "Use the vibrant pink/red and indigo for gradients only in isolated interactive areas, keep backgrounds warm and flat to make images pop."
+  },
+  "visual_enhancers": {
+    "noise": "Subtle noise/grain texture overlaid on the background",
+    "marquee": "Use react-fast-marquee for an editorial ribbon with bold outline text like 'GLAM AI • VIRTUAL TRY ON • GLAM AI'",
+    "borders": "Soft rounded corners (rounded-3xl) mixed with some sharp elements to create tension",
+    "shadows": "Soft, diffuse shadows for floating elements, harsh offset solid shadows for 'playful' CTA buttons"
+  },
+  "components": {
+    "button": "Pill-shaped (rounded-full), bouncy hover (framer-motion scale 1.05)",
+    "cards": "Bento Grid style, varying spans, generous padding (p-8)",
+    "modals": "Shadcn Dialog for Try-On flow, or a bespoke framer-motion full-screen overlay"
+  },
+  "grids_and_layouts": {
+    "hero": "Asymmetric, massive kinetic text, overlapping clipped images. Signature on-load moment (masked line-by-line reveal).",
+    "categories": "MODE A: The 'Tetris' Grid. 3 main blocks (Makeup, Jewellery, Clothing) spanning different columns/rows. Include hover zoom on images.",
+    "try_on_flow": "Step-by-step interactive wizard (Upload User -> Upload Product -> AI Magic -> Result).",
+    "recommendations": "High density grid (MODE B) for price comparison cards (Meesho, Nykaa, Amazon) featuring product image, retailer logo/name, and price."
+  },
+  "motion": {
+    "scroll": "Lenis (smooth momentum scrolling) is MANDATORY.",
+    "hero_load": "Framer Motion masked line-by-line text reveal.",
+    "interactions": "Spring-based micro-interactions on hover/tap. Parallax effects on scroll for floating elements."
+  },
+  "accessibility": {
+    "testing": "All interactive elements MUST include data-testid attribute.",
+    "contrast": "Maintain 4.5:1 ratio, use dark text on light backgrounds.",
+    "aria": "Include aria-labels for image uploads and webcam triggers."
+  },
+  "media": {
+    "hero_image": {
+      "url": "https://images.pexels.com/photos/7866485/pexels-photo-7866485.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Glamorous portrait for hero section"
+    },
+    "makeup_category": {
+      "url": "https://images.unsplash.com/photo-1603775020644-eb8decd79994?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NzZ8MHwxfHNlYXJjaHwzfHxnbGFtb3JvdXMlMjBtYWtldXAlMjBwb3J0cmFpdHxlbnwwfHx8fDE3ODcxMjU3MTZ8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Makeup category card"
+    },
+    "jewellery_category": {
+      "url": "https://images.pexels.com/photos/9293538/pexels-photo-9293538.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Jewellery category card"
+    },
+    "clothing_category": {
+      "url": "https://images.pexels.com/photos/30590675/pexels-photo-30590675.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Clothing category card"
+    },
+    "product_mock_1": {
+      "url": "https://images.unsplash.com/photo-1596462502278-27bfdc403348?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwxfHxiZWF1dHklMjBjb3NtZXRpY3MlMjBwcm9kdWN0fGVufDB8fHx8MTc4NzEyNTcxNnww&ixlib=rb-4.1.0&q=85",
+      "description": "Mock product photo 1"
+    }
+  },
+  "3d_libraries": {
+    "usage": "Not strictly required, but utilize framer-motion 3D rotation (rotateX, rotateY) tied to mouse position for premium card hover effects."
+  },
+  "instructions_to_main_agent": [
+    "Install `framer-motion`, `lucide-react`, `react-fast-marquee`, `lenis`, `sonner`, `react-webcam`, and `react-dropzone`.",
+    "Build a 'Get Started' button in the hero that smooth-scrolls to the Categories section.",
+    "Implement the 'Try On' flow: When a category is clicked, open a Modal/Dialog or navigate to a dedicated interactive section.",
+    "Try On Flow Steps:",
+    "  1. Upload Photo OR Live Camera Capture (implement mock with react-webcam).",
+    "  2. Upload Product Photos (allow 1-5 photos, use react-dropzone).",
+    "  3. Loading state simulating Gemini Nano Banana AI processing.",
+    "  4. Result Display showing the mock result image.",
+    "Under the result, display 'AI Recommended Similar Products' in a grid, with mock price comparisons for Meesho, Nykaa, and Amazon.",
+    "Ensure heavy use of padding (p-8 to p-24) to avoid the cramped 'AI slop' look.",
+    "DO NOT use raw <input type='file'> without custom styling. Hide it and trigger via a beautifully styled drag-and-drop zone or button.",
+    "Add `data-testid` to every button, upload area, and major section."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "You MUST NOT apply universal transition (e.g., transition: all).",
+    "You MUST NOT center align the app container (.App { text-align: center; } is banned).",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Use glass-morphism effects carefully (backdrop-blur-xl) on sticky headers or overlays.",
+    "Always use modern button styles (pill-shaped) with interaction animations.",
+    "NEVER use AI assistant emoji characters like 🤖🧠💭💡🔮🎯 for icons. Use lucide-react.",
+    "Every interaction needs micro-animations (hover states, transitions).",
+    "Use 2-3x more spacing than feels comfortable.",
+    "Missing images? Use the provided media URLs, never use placeholder text/domains."
+  ],
+  "GENERAL_UI_UX_DESIGN_GUIDELINES": [
+    "Prioritize optical alignment over strict geometric alignment.",
+    "Ensure contrast ratio is accessible (APCA or WCAG AA minimum).",
+    "Never use transparent backgrounds on dropdowns or sticky headers.",
+    "Group related information visually using whitespace and subtle borders."
+  ]
+}
