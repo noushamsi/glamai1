@@ -9,6 +9,8 @@ import uuid
 import json
 import re
 import hashlib
+import asyncio
+import requests
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
@@ -24,6 +26,23 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+SERPAPI_KEY = os.environ.get('SERPAPI_KEY')
+PREFERRED_RETAILERS = ["nykaa", "amazon", "meesho", "myntra", "purplle", "flipkart", "ajio", "tira", "nykaafashion"]
+
+RETAILER_ALIASES = {
+    "nykaa": "Nykaa", "amazon": "Amazon", "meesho": "Meesho", "myntra": "Myntra",
+    "purplle": "Purplle", "flipkart": "Flipkart", "ajio": "AJIO", "tira": "Tira",
+    "shoppers stop": "Shoppers Stop", "zepto": "Zepto", "blinkit": "Blinkit",
+    "tata cliq": "Tata CLiQ", "sephora": "Sephora",
+}
+
+
+def _canonical_retailer(source: str) -> str:
+    s = (source or "").lower()
+    for key, name in RETAILER_ALIASES.items():
+        if key in s:
+            return name
+    return source or "Store"
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -107,6 +126,76 @@ def _build_prices(name: str, category: str):
         mrp = int(price * (1.35 + ((seed >> (i * 3)) % 40) / 100))
         prices.append({"retailer": r, "price": price, "mrp": mrp, "url": urls[r]})
     return prices
+
+
+def _serpapi_shopping(name: str, category: str):
+    params = {
+        "engine": "google_shopping",
+        "q": name,
+        "gl": "in",
+        "hl": "en",
+        "location": "India",
+        "api_key": SERPAPI_KEY,
+    }
+    resp = requests.get("https://serpapi.com/search.json", params=params, timeout=25)
+    resp.raise_for_status()
+    data = resp.json()
+    results = data.get("shopping_results") or []
+    offers = []
+    for r in results:
+        price = r.get("extracted_price")
+        if price is None:
+            continue
+        price = int(round(price))
+        source = _canonical_retailer((r.get("source") or "").strip())
+        url = r.get("product_link") or r.get("link") or ""
+        mrp = None
+        old = r.get("old_price")
+        if old and ("₹" in str(old) or "rs" in str(old).lower()):
+            m = re.search(r"[\d,]+", str(old))
+            if m:
+                val = int(m.group(0).replace(",", ""))
+                if val > price and val > 100:
+                    mrp = val
+        offers.append({
+            "retailer": source,
+            "price": price,
+            "mrp": mrp,
+            "url": url,
+            "title": r.get("title", ""),
+        })
+    return offers
+
+
+def _rank_offers(offers: list):
+    def pref_rank(o):
+        s = o["retailer"].lower()
+        for i, p in enumerate(PREFERRED_RETAILERS):
+            if p in s:
+                return i
+        return len(PREFERRED_RETAILERS)
+
+    best_by = {}
+    for o in offers:
+        key = o["retailer"].lower()
+        if key not in best_by or o["price"] < best_by[key]["price"]:
+            best_by[key] = o
+    uniq = list(best_by.values())
+    uniq.sort(key=lambda o: (pref_rank(o), o["price"]))
+    return uniq[:5]
+
+
+async def fetch_live_prices(name: str, category: str):
+    """Return (offers, is_live). Falls back to estimated prices if SerpApi unavailable."""
+    if SERPAPI_KEY:
+        try:
+            offers = await asyncio.to_thread(_serpapi_shopping, name, category)
+            offers = _rank_offers(offers)
+            if offers:
+                return offers, True
+        except Exception as e:
+            logger.warning("SerpApi lookup failed for '%s': %s", name, str(e)[:200])
+    return _build_prices(name, category), False
 
 
 async def analyze_look(category: str, user_b64: str, product_b64: list):
@@ -219,6 +308,7 @@ async def try_on(req: TryOnRequest):
             except (TypeError, ValueError):
                 match = 82
             match = max(40, min(99, match))
+            prices, is_live = await fetch_live_prices(name, cat)
             products.append({
                 "name": name,
                 "type": ap.get("type", ""),
@@ -226,7 +316,8 @@ async def try_on(req: TryOnRequest):
                 "match_percentage": match,
                 "reason": ap.get("reason", ""),
                 "image": original,  # the user's own uploaded product photo
-                "prices": _build_prices(name, cat),
+                "prices": prices,
+                "is_live": is_live,
             })
 
         result_id = str(uuid.uuid4())

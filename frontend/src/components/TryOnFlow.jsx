@@ -17,11 +17,18 @@ const CAT_META = {
   clothing: { label: "Clothing", color: "#6366F1", verb: "outfits" },
 };
 
-const RETAILER_COLOR = {
-  Meesho: "#F43397",
-  Nykaa: "#FC2779",
-  Amazon: "#FF9900",
-};
+function retailerColor(source) {
+  const s = (source || "").toLowerCase();
+  if (s.includes("nykaa")) return "#FC2779";
+  if (s.includes("amazon")) return "#FF9900";
+  if (s.includes("meesho")) return "#F43397";
+  if (s.includes("myntra")) return "#FF3F6C";
+  if (s.includes("purplle")) return "#8B5CF6";
+  if (s.includes("flipkart")) return "#2874F0";
+  if (s.includes("ajio")) return "#2C4152";
+  if (s.includes("tira")) return "#E0115F";
+  return "#6366F1";
+}
 
 function matchColor(p) {
   if (p >= 85) return "#16A34A";
@@ -419,7 +426,7 @@ export default function TryOnFlow({ category, onClose }) {
                         <Sparkles className="w-5 h-5" /> Your products · matched & price-compared
                       </div>
                       <h3 className="font-display font-bold text-3xl md:text-4xl tracking-tight mt-2">Same product, best price</h3>
-                      <p className="text-black/55 mt-1 md:text-lg">We found your uploaded item across Meesho, Nykaa & Amazon — with a skin-tone match score.</p>
+                      <p className="text-black/55 mt-1 md:text-lg">We found your uploaded item across major stores with live prices — plus a skin-tone match score.</p>
 
                       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-6" data-testid="recommendations-grid">
                         {products.map((p, i) => {
@@ -435,6 +442,14 @@ export default function TryOnFlow({ category, onClose }) {
                                 </div>
                               </div>
                               <div className="p-4 flex flex-col flex-1">
+                                <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                                  {p.type && (
+                                    <span data-testid={`subcategory-${i}`} className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#6366F1]/10 text-[#6366F1]">{p.type}</span>
+                                  )}
+                                  <span data-testid={`price-source-${i}`} className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${p.is_live ? "bg-[#16A34A]/12 text-[#16A34A]" : "bg-black/8 text-black/50"}`}>
+                                    {p.is_live ? "● Live price" : "Est. price"}
+                                  </span>
+                                </div>
                                 <p className="font-semibold leading-tight line-clamp-2 min-h-[2.5rem]">{p.name}</p>
                                 <div className="mt-2">
                                   <div className="flex items-center justify-between text-xs font-medium text-black/50">
@@ -449,19 +464,19 @@ export default function TryOnFlow({ category, onClose }) {
                                   {sorted.map((pr, j) => (
                                     <a
                                       key={j}
-                                      href={pr.url}
+                                      href={pr.url || "#"}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       data-testid={`rec-${i}-retailer-${pr.retailer}`}
                                       className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm border transition-colors ${pr.retailer === best.retailer ? "border-[#FF2E63] bg-[#FF2E63]/5" : "border-black/10 hover:border-black/30"}`}
                                     >
                                       <span className="flex items-center gap-2 font-medium">
-                                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: RETAILER_COLOR[pr.retailer] }} />
-                                        {pr.retailer}
+                                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: retailerColor(pr.retailer) }} />
+                                        <span className="truncate max-w-[110px]">{pr.retailer}</span>
                                         {pr.retailer === best.retailer && <span className="text-[10px] font-bold text-[#FF2E63] uppercase">Best</span>}
                                       </span>
-                                      <span className="flex items-center gap-1.5">
-                                        <span className="text-black/35 line-through text-xs">₹{pr.mrp}</span>
+                                      <span className="flex items-center gap-1.5 shrink-0">
+                                        {pr.mrp && pr.mrp > pr.price && <span className="text-black/35 line-through text-xs">₹{pr.mrp}</span>}
                                         <span className="font-bold">₹{pr.price}</span>
                                         <ExternalLink className="w-3.5 h-3.5 text-black/40" />
                                       </span>
