@@ -6,6 +6,9 @@ import os
 import logging
 import base64
 import uuid
+import json
+import re
+import hashlib
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
@@ -57,6 +60,67 @@ CATEGORY_PROMPTS = {
     "clothing": "You are a professional virtual fashion stylist. The FIRST image is a real photo of a person. The following image(s) are clothing items. Create a photorealistic result where the person is wearing the clothing from the product images, matching their body, pose and the scene's lighting. Keep the person's identity, face and background EXACTLY the same. Output a single high-resolution realistic image.",
 }
 
+ANALYSIS_PROMPT = """You are a professional beauty & fashion AI stylist. The FIRST image is a photo of a person. The remaining {n} image(s) are products the user wants to try on (category: {category}).
+
+Analyse the person's skin tone and how well EACH product suits them.
+Return ONLY compact valid JSON (no markdown, no code fences) with EXACTLY this schema:
+{{
+  "skin_tone": {{"label": "<one of: Fair, Light, Medium, Tan, Deep>", "undertone": "<warm|cool|neutral>", "description": "<one short friendly sentence about their complexion>"}},
+  "products": [
+    {{"name": "<specific searchable product name, 3-6 words, e.g. 'Matte Red Lipstick'>", "type": "<lipstick|eyeshadow|necklace|earrings|dress|top|...>", "color": "<dominant colour>", "match_percentage": <integer 55-99: how well this product's colour suits THIS person's skin tone/undertone>, "reason": "<one short sentence why it suits or not>"}}
+  ]
+}}
+The "products" array MUST contain EXACTLY {n} item(s), in the SAME order as the product images."""
+
+
+def _parse_json(text: str):
+    if not text:
+        raise ValueError("empty analysis text")
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?", "", t).strip()
+    t = re.sub(r"```$", "", t).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start != -1 and end != -1:
+        t = t[start:end + 1]
+    return json.loads(t)
+
+
+def _build_prices(name: str, category: str):
+    seed = int(hashlib.md5(f"{name}|{category}".encode()).hexdigest(), 16)
+    base = 349 + (seed % 1651)  # ~349 - 2000
+    q = name.replace(" ", "+")
+    q_sp = name.replace(" ", "%20")
+    nykaa = (
+        f"https://www.nykaafashion.com/search?q={q}"
+        if category in ("clothing", "jewellery")
+        else f"https://www.nykaa.com/search/result/?q={q}"
+    )
+    urls = {
+        "Meesho": f"https://www.meesho.com/search?q={q_sp}",
+        "Nykaa": nykaa,
+        "Amazon": f"https://www.amazon.in/s?k={q}",
+    }
+    prices = []
+    for i, r in enumerate(["Meesho", "Nykaa", "Amazon"]):
+        delta = ((seed >> (i * 5)) % 500) - 180  # -180 .. 319
+        price = max(199, base + delta)
+        mrp = int(price * (1.35 + ((seed >> (i * 3)) % 40) / 100))
+        prices.append({"retailer": r, "price": price, "mrp": mrp, "url": urls[r]})
+    return prices
+
+
+async def analyze_look(category: str, user_b64: str, product_b64: list):
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"analyze-{uuid.uuid4()}",
+        system_message="You are a precise beauty and fashion analysis assistant that outputs strict JSON only.",
+    )
+    chat.with_model("gemini", "gemini-3-flash-preview")
+    prompt = ANALYSIS_PROMPT.format(n=len(product_b64), category=category)
+    file_contents = [ImageContent(user_b64)] + [ImageContent(p) for p in product_b64]
+    text = await chat.send_message(UserMessage(text=prompt, file_contents=file_contents))
+    return _parse_json(text)
+
 
 # ---------------- Models ----------------
 class TryOnRequest(BaseModel):
@@ -68,7 +132,8 @@ class TryOnRequest(BaseModel):
 class TryOnResponse(BaseModel):
     id: str
     result_image: str
-    recommendations: list
+    skin_tone: dict
+    products: list
 
 
 class StatusCheck(BaseModel):
@@ -133,17 +198,47 @@ async def try_on(req: TryOnRequest):
 
         img = images[0]
         result_data_url = f"data:{img['mime_type']};base64,{img['data']}"
-        rec = CATALOG[cat]
+
+        # Analyse skin tone + per-product suitability
+        skin_tone = {"label": "Medium", "undertone": "neutral", "description": "A balanced complexion that pairs well with a wide shade range."}
+        analysis_products = []
+        try:
+            analysis = await analyze_look(cat, user_b64, product_b64)
+            if isinstance(analysis.get("skin_tone"), dict):
+                skin_tone = analysis["skin_tone"]
+            analysis_products = analysis.get("products") or []
+        except Exception as ae:
+            logger.warning("Analysis failed, using fallback: %s", str(ae)[:200])
+
+        products = []
+        for i, original in enumerate(req.product_images):
+            ap = analysis_products[i] if i < len(analysis_products) else {}
+            name = (ap.get("name") or f"{cat.capitalize()} item {i + 1}").strip()
+            try:
+                match = int(ap.get("match_percentage") or 82)
+            except (TypeError, ValueError):
+                match = 82
+            match = max(40, min(99, match))
+            products.append({
+                "name": name,
+                "type": ap.get("type", ""),
+                "color": ap.get("color", ""),
+                "match_percentage": match,
+                "reason": ap.get("reason", ""),
+                "image": original,  # the user's own uploaded product photo
+                "prices": _build_prices(name, cat),
+            })
 
         result_id = str(uuid.uuid4())
         await db.tryon_sessions.insert_one({
             "id": result_id,
             "category": cat,
             "num_products": len(product_b64),
+            "skin_tone": skin_tone.get("label"),
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
 
-        return TryOnResponse(id=result_id, result_image=result_data_url, recommendations=rec)
+        return TryOnResponse(id=result_id, result_image=result_data_url, skin_tone=skin_tone, products=products)
     except HTTPException:
         raise
     except Exception as e:

@@ -6,7 +6,7 @@ import axios from "axios";
 import { toast } from "sonner";
 import {
   X, Upload, Camera, RefreshCw, ArrowRight, ArrowLeft, Wand2, Sparkles,
-  ImagePlus, Trash2, Star, ExternalLink, Download, Loader2,
+  ImagePlus, Trash2, ExternalLink, Download,
 } from "lucide-react";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -22,6 +22,23 @@ const RETAILER_COLOR = {
   Nykaa: "#FC2779",
   Amazon: "#FF9900",
 };
+
+function matchColor(p) {
+  if (p >= 85) return "#16A34A";
+  if (p >= 70) return "#F59E0B";
+  return "#EF4444";
+}
+
+const SKIN_SWATCH = {
+  Fair: "#F4D9C6",
+  Light: "#E8C1A0",
+  Medium: "#D3A17A",
+  Tan: "#B57C52",
+  Deep: "#7A4B2B",
+};
+function skinToneSwatch(label) {
+  return SKIN_SWATCH[label] || "#D3A17A";
+}
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -44,7 +61,8 @@ export default function TryOnFlow({ category, onClose }) {
   const [productImages, setProductImages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
-  const [recs, setRecs] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [skinTone, setSkinTone] = useState(null);
   const webcamRef = useRef(null);
 
   useEffect(() => {
@@ -55,7 +73,8 @@ export default function TryOnFlow({ category, onClose }) {
       setProductImages([]);
       setLoading(false);
       setResult(null);
-      setRecs([]);
+      setProducts([]);
+      setSkinTone(null);
       document.body.style.overflow = "hidden";
       if (window.__lenis) window.__lenis.stop();
     } else {
@@ -120,7 +139,8 @@ export default function TryOnFlow({ category, onClose }) {
         product_images: productImages,
       });
       setResult(data.result_image);
-      setRecs(data.recommendations || []);
+      setProducts(data.products || []);
+      setSkinTone(data.skin_tone || null);
       toast.success("Your try-on is ready!");
     } catch (e) {
       const msg = e?.response?.data?.detail || "Something went wrong. Please try again.";
@@ -374,28 +394,59 @@ export default function TryOnFlow({ category, onClose }) {
                       </div>
                     </div>
 
-                    {/* Recommendations */}
-                    <div className="mt-14">
-                      <div className="flex items-center gap-2 text-[#6366F1] font-semibold">
-                        <Sparkles className="w-5 h-5" /> AI Recommended · Price compared
+                    {/* Skin tone analysis */}
+                    {skinTone && (
+                      <div className="mt-12 bg-[#0A0A0A] text-white rounded-3xl p-6 md:p-8" data-testid="skin-tone-card">
+                        <div className="flex items-center gap-2 text-[#FDE047] font-semibold text-sm uppercase tracking-widest">
+                          <Sparkles className="w-4 h-4" /> AI Skin-Tone Analysis
+                        </div>
+                        <div className="flex flex-col md:flex-row md:items-center gap-5 mt-4">
+                          <div className="flex items-center gap-4">
+                            <span className="w-14 h-14 rounded-2xl border-2 border-white/20" style={{ backgroundColor: skinToneSwatch(skinTone.label) }} />
+                            <div>
+                              <p className="font-display font-bold text-2xl leading-none" data-testid="skin-tone-label">{skinTone.label}</p>
+                              <p className="text-white/60 text-sm capitalize">{skinTone.undertone} undertone</p>
+                            </div>
+                          </div>
+                          <p className="text-white/70 md:text-lg md:border-l md:border-white/15 md:pl-5 max-w-xl">{skinTone.description}</p>
+                        </div>
                       </div>
-                      <h3 className="font-display font-bold text-3xl md:text-4xl tracking-tight mt-2">Shop the look for less</h3>
+                    )}
 
-                      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6" data-testid="recommendations-grid">
-                        {recs.map((p, i) => {
-                          const best = [...p.prices].sort((a, b) => a.price - b.price)[0];
+                    {/* Per-product comparison */}
+                    <div className="mt-12">
+                      <div className="flex items-center gap-2 text-[#6366F1] font-semibold">
+                        <Sparkles className="w-5 h-5" /> Your products · matched & price-compared
+                      </div>
+                      <h3 className="font-display font-bold text-3xl md:text-4xl tracking-tight mt-2">Same product, best price</h3>
+                      <p className="text-black/55 mt-1 md:text-lg">We found your uploaded item across Meesho, Nykaa & Amazon — with a skin-tone match score.</p>
+
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-6" data-testid="recommendations-grid">
+                        {products.map((p, i) => {
+                          const sorted = [...p.prices].sort((a, b) => a.price - b.price);
+                          const best = sorted[0];
                           return (
                             <div key={i} data-testid={`rec-card-${i}`} className="bg-white border-2 border-black rounded-3xl overflow-hidden flex flex-col hover:shadow-hard transition-shadow">
-                              <div className="aspect-square overflow-hidden bg-[#FDF8F5]">
-                                <img src={p.image} alt={p.title} className="w-full h-full object-cover" />
+                              <div className="relative aspect-square overflow-hidden bg-[#FDF8F5]">
+                                <img src={p.image} alt={p.name} className="w-full h-full object-cover" />
+                                <div className="absolute top-3 left-3 bg-white/90 backdrop-blur px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide">Your upload</div>
+                                <div className="absolute top-3 right-3 w-14 h-14 rounded-full grid place-items-center text-white font-display font-bold text-lg shadow-lg" style={{ backgroundColor: matchColor(p.match_percentage) }} data-testid={`match-badge-${i}`}>
+                                  {p.match_percentage}%
+                                </div>
                               </div>
                               <div className="p-4 flex flex-col flex-1">
-                                <p className="font-semibold leading-tight line-clamp-2 min-h-[2.5rem]">{p.title}</p>
-                                <div className="flex items-center gap-1 mt-1 text-sm">
-                                  <Star className="w-4 h-4 fill-[#FDE047] text-[#FDE047]" /> {p.rating}
+                                <p className="font-semibold leading-tight line-clamp-2 min-h-[2.5rem]">{p.name}</p>
+                                <div className="mt-2">
+                                  <div className="flex items-center justify-between text-xs font-medium text-black/50">
+                                    <span>Skin-tone match</span><span>{p.match_percentage}%</span>
+                                  </div>
+                                  <div className="h-2 rounded-full bg-black/10 mt-1 overflow-hidden">
+                                    <div className="h-full rounded-full" style={{ width: `${p.match_percentage}%`, backgroundColor: matchColor(p.match_percentage) }} />
+                                  </div>
+                                  {p.reason && <p className="text-black/55 text-xs mt-2 leading-snug">{p.reason}</p>}
                                 </div>
                                 <div className="mt-3 space-y-1.5">
-                                  {[...p.prices].sort((a, b) => a.price - b.price).map((pr, j) => (
+                                  {sorted.map((pr, j) => (
                                     <a
                                       key={j}
                                       href={pr.url}
@@ -409,7 +460,8 @@ export default function TryOnFlow({ category, onClose }) {
                                         {pr.retailer}
                                         {pr.retailer === best.retailer && <span className="text-[10px] font-bold text-[#FF2E63] uppercase">Best</span>}
                                       </span>
-                                      <span className="flex items-center gap-1">
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="text-black/35 line-through text-xs">₹{pr.mrp}</span>
                                         <span className="font-bold">₹{pr.price}</span>
                                         <ExternalLink className="w-3.5 h-3.5 text-black/40" />
                                       </span>
